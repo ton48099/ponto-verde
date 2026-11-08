@@ -199,7 +199,7 @@ class OfertasReaisTest {
             4min (812m)
             57min (46,7km)
             """.trimIndent(),
-            58.60, 46.7, 57, null, 4.96, pior = Cor.VERMELHO,
+            58.60, 46.7, 57, 0.812, 4.96, pior = Cor.VERMELHO,
         ),
         Caso(
             "#16 99 15,50 (passageiro novo, sem nota)", AppOrigem.APP99,

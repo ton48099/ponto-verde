@@ -157,6 +157,14 @@ object CorretorIA {
           depois a viagem (trecho). Use km_embarque/min_embarque para o primeiro
           par e km_trecho/min_trecho para o segundo.
         - Se houver só um par de duração e distância, ele é o trecho.
+        - Só é oferta quando a tela convida a aceitar uma corrida nova (cartão
+          de oferta com "Aceitar"/"Recusar" ou o painel de nova corrida).
+        - Telas de corrida em andamento ("Valor da corrida", "Passageiro a
+          caminho", navegação, "Buscando"), histórico, ganhos e promoções NÃO
+          são ofertas: responda {"oferta": false}.
+        - A nota do passageiro (ex.: "4,92 · 552 corridas") não é o valor da
+          corrida. Valor é o número precedido de "R$".
+        - Se não houver nenhum valor precedido de "R$", responda {"oferta": false}.
         - Use null quando o dado não aparecer.
         - Se o texto não for uma oferta de corrida, responda {"oferta": false}.
     """.trimIndent()

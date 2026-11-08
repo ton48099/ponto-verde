@@ -238,6 +238,12 @@ fun ConteudoDia() {
                             color = if (metaBateu) Color.Black.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp,
                         )
+                        Text(
+                            "combustível " + Formato.dinheiro(custos.custoCombustivelPorKm * dia.km) +
+                                " · manutenção " + Formato.dinheiro(custos.manutencaoPorKm * dia.km),
+                            color = if (metaBateu) Color.Black.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                        )
                     }
                     if (progresso.meta > 0) {
                         Column(

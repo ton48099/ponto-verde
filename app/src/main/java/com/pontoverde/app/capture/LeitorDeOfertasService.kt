@@ -17,6 +17,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
@@ -75,6 +76,8 @@ class LeitorDeOfertasService : AccessibilityService() {
     private var chaveOfertaEm = 0L
     private var ultimoDisplayId = Display.DEFAULT_DISPLAY
     private var ultimaArea: Rect? = null
+    /** JSON do log do card que está na tela, alvo do botão "leitura errada". */
+    private var ultimoLog: String? = null
     private var reconhecedor: TextRecognizer? = null
     private var narrador: Narrador? = null
     private var cartoes: Cartoes? = null
@@ -508,8 +511,17 @@ class LeitorDeOfertasService : AccessibilityService() {
 
                 // Corretor opcional: só chama a rede quando o parser local não
                 // entendeu (ou quando o usuário pediu IA em toda leitura).
+                // Duração zero é o sinal mais confiável de tela que não é
+                // oferta (histórico, promoção, "passageiro a caminho" com o
+                // km/h do velocímetro). Nesses casos vale perguntar à IA antes
+                // de descartar, porque o cartão real sempre traz minutos.
+                //
+                // Sem nenhum "R$" no texto, porém, nem vale gastar rede: em uma
+                // manhã inteira foram 662 telas de mapa enviadas à IA para ela
+                // responder "não é oferta".
                 if (CorretorIA.disponivel(cfg) &&
-                    (lido == null || lido.kmTrecho <= 0 || cfg.iaSempre)
+                    pareceOferta(texto) &&
+                    (lido == null || lido.kmTrecho <= 0 || lido.minTrecho <= 0 || cfg.iaSempre)
                 ) {
                     withContext(Dispatchers.Main) { agendarVigia() }
                     val correcao = CorretorIA.corrigir(cfg, texto)
@@ -525,8 +537,11 @@ class LeitorDeOfertasService : AccessibilityService() {
                     )
                 }
 
+                // Sem duração não é oferta. Antes isso virava card verde com
+                // R$/h = 0 (o 99 de "passageiro a caminho" e o histórico do
+                // Uber convenciam o parser de que havia uma corrida).
                 val oferta = lido?.let { ParserOferta.paraOferta(it, app) }
-                    ?.takeIf { it.kmTrecho > 0 }
+                    ?.takeIf { it.kmTrecho > 0 && it.minTrecho > 0 }
                 val avaliacao = oferta?.let { Avaliador.avaliar(it, cfg.limiaresDe(app)) }
                 val alertas = avaliacao?.let { Alertas.montar(it, cfg.alertas) }.orEmpty()
 
@@ -549,8 +564,9 @@ class LeitorDeOfertasService : AccessibilityService() {
 
                 // Log de treino: imagem + OCR bruto + o que o parser entendeu.
                 // Roda antes de reciclar o bitmap e nunca derruba a leitura.
+                var logDoEvento: String? = null
                 if (cfg.registrarLog && !repetida) {
-                    withContext(Dispatchers.IO) {
+                    logDoEvento = withContext(Dispatchers.IO) {
                         LogTreino.registrar(
                             context = this@LeitorDeOfertasService,
                             pacote = pacote,
@@ -615,6 +631,7 @@ class LeitorDeOfertasService : AccessibilityService() {
                     ultimoDisplayId = if (cfg.modoTablet) janela?.displayId ?: Display.DEFAULT_DISPLAY
                         else Display.DEFAULT_DISPLAY
                     ultimaArea = if (cfg.modoTablet) janela?.area else null
+                    ultimoLog = logDoEvento
 
                     if (cfg.recusaAutomatica && avaliacao.corFinal == Cor.VERMELHO) {
                         agendarRecusa()
@@ -629,6 +646,10 @@ class LeitorDeOfertasService : AccessibilityService() {
                         cfg = cfg,
                         aoClicar = { cancelarRecusa() },
                         segundosRestantesRecusa = segundosRestantesRecusa,
+                        aoMarcarErrado = {
+                            cancelarRecusa()
+                            marcarLeituraErrada(ultimoLog)
+                        },
                     )
                     EstadoLeitor.ultimaCor.value = avaliacao.corFinal
                     if (cfg.vozLigada) narrador?.falarCor(avaliacao.corFinal)
@@ -712,9 +733,46 @@ class LeitorDeOfertasService : AccessibilityService() {
                 cfg = cfg,
                 aoClicar = { cancelarRecusa() },
                 segundosRestantesRecusa = segundosRestantesRecusa,
+                aoMarcarErrado = {
+                    cancelarRecusa()
+                    marcarLeituraErrada(ultimoLog)
+                },
             )
         }
     }
+
+    /**
+     * Botão "leitura errada" do card. Não corrige nada sozinho: marca o evento
+     * do log (imagem + OCR + o que o parser entendeu) para revisão depois.
+     */
+    private fun marcarLeituraErrada(caminho: String?) {
+        if (caminho.isNullOrBlank()) {
+            Toast.makeText(
+                this,
+                "Ligue \"Registrar cada leitura\" para guardar a leitura marcada",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        escopo.launch {
+            val ok = withContext(Dispatchers.IO) { LogTreino.marcarErro(caminho) }
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    this@LeitorDeOfertasService,
+                    if (ok) "Leitura marcada como errada" else "Não deu para marcar esta leitura",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    /**
+     * Tem "cara" de oferta: existe algum valor em reais no texto. É só um
+     * filtro barato antes da rede — telas de mapa e navegação não têm "R$" e
+     * não precisam de IA para serem descartadas. Quem decide continua sendo o
+     * parser e, quando ele fica em dúvida, a IA.
+     */
+    private fun pareceOferta(texto: String): Boolean = RE_VALOR.containsMatchIn(texto)
 
     private fun tentarRecusar() {
         val raiz: AccessibilityNodeInfo? = rootInActiveWindow
@@ -790,6 +848,9 @@ class LeitorDeOfertasService : AccessibilityService() {
         const val TAG = "PontoVerde"
         const val TURBO_MS = 500L
         const val VIGIA_MS = 20_000L
+
+        /** "R$ 11,70", "R$17,15" e as trocas que o OCR costuma fazer (RS, R5). */
+        private val RE_VALOR = Regex("""(?i)\bR\s*[$5S]\s*\d{1,3}(?:[.,]\d{1,2})?""")
 
         /**
          * Por quanto tempo a mesma oferta é considerada repetida. O card da

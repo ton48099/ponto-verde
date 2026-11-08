@@ -40,6 +40,9 @@ object LogTreino {
     private val VERSAO: String = BuildConfig.VERSION_NAME
     private const val LARGURA_MAX = 1080
 
+    /** Lista barata só para a tela de dev contar as leituras marcadas. */
+    private const val MARCADAS = "marcadas.txt"
+
     data class Resumo(val eventos: Int, val bytes: Long) {
         val kilobytes: Long get() = bytes / 1024
     }
@@ -100,6 +103,31 @@ object LogTreino {
         arquivo.writeText(json.toString(2), Charsets.UTF_8)
         arquivo.absolutePath
     }.getOrNull()
+
+    /**
+     * Marca como errado o evento que já foi gravado. O botão do card chama isto
+     * no calor do momento, quando o motorista ainda lembra por que a leitura
+     * estava errada; a imagem e o OCR daquele evento ficam no mesmo JSON.
+     */
+    fun marcarErro(caminhoJson: String?): Boolean = runCatching {
+        if (caminhoJson.isNullOrBlank()) return@runCatching false
+        val arquivo = File(caminhoJson)
+        if (!arquivo.isFile) return@runCatching false
+
+        val json = JSONObject(arquivo.readText(Charsets.UTF_8))
+        if (json.optBoolean("leitura_errada", false)) return@runCatching true
+
+        json.put("leitura_errada", true)
+        json.put("marcada_em", iso(System.currentTimeMillis()))
+        arquivo.writeText(json.toString(2), Charsets.UTF_8)
+        File(arquivo.parentFile, MARCADAS).appendText(arquivo.name + "\n")
+        true
+    }.getOrDefault(false)
+
+    /** Quantas leituras foram marcadas como erradas desde a última limpeza. */
+    fun marcadas(context: Context): Int = runCatching {
+        File(pasta(context), MARCADAS).readLines().count { it.isNotBlank() }
+    }.getOrDefault(0)
 
     /** Zipa tudo e publica em Download/Ponto Verde. Devolve o URI do ZIP. */
     fun exportarZip(context: Context): Exportado? = runCatching {

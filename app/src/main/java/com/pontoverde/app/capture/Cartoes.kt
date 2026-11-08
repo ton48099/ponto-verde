@@ -33,6 +33,7 @@ class Cartoes(private val servico: AccessibilityService) {
         aoClicar: (() -> Unit)? = null,
         segundosRestantesRecusa: Int = 0,
         aoEsconder: (() -> Unit)? = null,
+        aoMarcarErrado: (() -> Unit)? = null,
     ) {
         if (!cfg.modoTablet) {
             // Ao voltar para o modo normal, não deixa cartões de janela pendurados.
@@ -40,11 +41,17 @@ class Cartoes(private val servico: AccessibilityService) {
                 porJanela.values.forEach { it.esconder() }
                 porJanela.clear()
             }
-            unico.mostrar(avaliacao, alertas, cfg, null, null, aoClicar, segundosRestantesRecusa, aoEsconder)
+            unico.mostrar(
+                avaliacao, alertas, cfg, null, null,
+                aoClicar, segundosRestantesRecusa, aoEsconder, aoMarcarErrado,
+            )
             return
         }
         unico.esconder()
-        cartao(pacote, displayId).mostrar(avaliacao, alertas, cfg, area, rotulo, aoClicar, segundosRestantesRecusa, aoEsconder)
+        cartao(pacote, displayId).mostrar(
+            avaliacao, alertas, cfg, area, rotulo,
+            aoClicar, segundosRestantesRecusa, aoEsconder, aoMarcarErrado,
+        )
     }
 
     fun erro(pacote: String, rotulo: String?, displayId: Int, area: Rect?, cfg: Configuracao) {

@@ -4,7 +4,7 @@ Avaliador local de ofertas de corrida para Android. Lê a oferta que aparece na 
 dos apps de motorista, calcula R$/km e R$/h, pinta um cartão com a cor da oferta e
 guarda tudo num histórico local, dia a dia.
 
-**Pacote:** `com.pontoverde.app` · **Versão:** 0.2.2 · **Uso:** estritamente pessoal.
+**Pacote:** `com.pontoverde.app` · **Versão:** 0.2.4 · **Uso:** estritamente pessoal.
 
 ## Privacidade
 
@@ -111,6 +111,12 @@ adb pull "/sdcard/Download/Ponto Verde"
 O log é diagnóstico e nunca derruba a leitura: se a gravação falhar, o cartão aparece
 do mesmo jeito.
 
+O cartão tem um botão **⚠ leitura errada**: ele marca o evento daquele momento
+(`leitura_errada: true` + `marcada_em` no JSON) e anota o arquivo em
+`log_treino/marcadas.txt`. Serve para separar, na hora, as leituras que você
+percebeu que estavam erradas — o motivo exato fica guardado junto com o OCR e a
+imagem daquela oferta. As Opções de desenvolvedor mostram quantas foram marcadas.
+
 ### Corretor IA (opcional, NVIDIA Nemotron)
 
 Ainda em Opções de desenvolvedor, o cartão **Corretor IA (NVIDIA Nemotron)** liga um
@@ -140,9 +146,9 @@ treino em `fonte: "ia"` e em `ia_bruta`.
 app/src/main/java/com/pontoverde/app/
   core/        modelo, avaliador, alertas, parser, formatação — Kotlin puro, testável na JVM
   data/        SQLiteOpenHelper (histórico) + SharedPreferences (ajustes) + repositório
-  capture/     serviço de acessibilidade, cartão flutuante (Views), bolha, prints, TTS
+  capture/     serviço de acessibilidade, cartão flutuante (Views), bolha, prints, TTS, Shizuku
   ui/          Compose: tema, componentes, quatro abas, calculadora
-app/src/test/  55 testes: bordas, alertas, parser, custos, meta do dia, vigia, resposta da IA e ofertas reais
+app/src/test/  62 testes: bordas, alertas, parser, custos, meta do dia, vigia, resposta da IA e ofertas reais
 ```
 
 ### Organização das telas
@@ -156,13 +162,23 @@ app/src/test/  55 testes: bordas, alertas, parser, custos, meta do dia, vigia, r
 
 Em **Ajustes → Avançado → Opções de desenvolvedor** ficam: permissões, modo rápido,
 ler qualquer app, avisar falha, guardar texto, **log de treino**, **corretor IA
-(NVIDIA Nemotron)**, calcular oferta, apagar histórico, estatísticas e **Recusa
-automática (experimental)**.
+(NVIDIA Nemotron)**, calcular oferta, apagar histórico, estatísticas, **Shizuku
+(experimental)** e **Recusa automática (experimental)**.
+
+O cartão **Shizuku (experimental)** pede a permissão ao Shizuku e oferece **Religar
+acessibilidade**: usa o shell do Shizuku para reativar o serviço do Ponto Verde sem
+passar pelas configurações do sistema. É opcional — sem o Shizuku instalado ou
+rodando, o app continua lendo normalmente e a acessibilidade volta pelas
+configurações. (O Shizuku precisa estar em execução; não aperte "Começar" de novo se
+ele já mostrar "em execução".)
 
 ## Meu dia, meta e dias salvos
 
 A aba **Início** fecha o dia: saldo líquido (bruto − despesas), ganho por km e por
-hora, faturamento por app, gastos, km rodados e horas trabalhadas.
+hora, faturamento por app, gastos, km rodados e horas trabalhadas. Abaixo do saldo
+líquido aparecem, separadas, as reservas do dia: **combustível** (custo por litro ÷
+consumo × km) e **manutenção** (reserva por km × km), para você saber quanto do
+líquido já está comprometido com o carro.
 
 A **meta de lucro** considera o custo do veículo. O que falta é convertido em km a
 rodar pela margem real:

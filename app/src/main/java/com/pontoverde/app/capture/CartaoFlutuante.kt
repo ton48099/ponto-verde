@@ -52,6 +52,7 @@ class CartaoFlutuante(private val context: Context) {
         aoClicar: (() -> Unit)? = null,
         segundosRestantesRecusa: Int = 0,
         aoEsconder: (() -> Unit)? = null,
+        aoMarcarErrado: (() -> Unit)? = null,
     ) {
         this.aoClicar = aoClicar
         this.aoEsconder = aoEsconder
@@ -129,6 +130,15 @@ class CartaoFlutuante(private val context: Context) {
         if (alertas.isNotBlank()) {
             conteudo.addView(texto(alertas, 12f, escala, 0.95f).apply {
                 setPadding(0, dp(8f * escala), 0, 0)
+            })
+        }
+
+        // Marca a leitura na hora: o motorista esquece o motivo minutos depois,
+        // e o JSON do log guarda a imagem e o OCR exatos daquela oferta.
+        if (aoMarcarErrado != null) {
+            conteudo.addView(botaoErro(escala) {
+                aoMarcarErrado()
+                esconder()
             })
         }
 
@@ -288,6 +298,29 @@ class CartaoFlutuante(private val context: Context) {
                     setColor(Color.parseColor("#EDEDE6"))
                 }
             })
+        }
+
+    /**
+     * Botão pequeno no rodapé do card. Tem o próprio toque para não ser
+     * confundido com o arrasto do card (o toque do card inteiro abre/recusa).
+     */
+    private fun botaoErro(escala: Float, aoTocar: () -> Unit): View =
+        TextView(context).apply {
+            text = "⚠ leitura errada"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * escala)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(dp(10f * escala), dp(6f * escala), dp(10f * escala), dp(6f * escala))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8f * escala).toFloat()
+                setColor(Color.parseColor("#33FFFFFF"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(10f * escala) }
+            isClickable = true
+            setOnClickListener { aoTocar() }
         }
 
     private fun texto(conteudo: String, tamanho: Float, escala: Float, alfa: Float): TextView =

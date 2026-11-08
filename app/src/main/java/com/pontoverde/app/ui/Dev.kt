@@ -38,6 +38,7 @@ import com.pontoverde.app.capture.CorretorIA
 import com.pontoverde.app.capture.EstadoLeitor
 import com.pontoverde.app.capture.LogTreino
 import com.pontoverde.app.capture.Permissoes
+import com.pontoverde.app.capture.PonteShizuku
 import com.pontoverde.app.core.Cor
 import com.pontoverde.app.core.Formato
 import com.pontoverde.app.data.Decisao
@@ -60,6 +61,7 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
     var confirmarLimpeza by remember { mutableStateOf(false) }
     var logVersao by remember { mutableStateOf(0) }
     val resumoLog = remember(logVersao, config.registrarLog) { LogTreino.resumo(contexto) }
+    val marcadas = remember(logVersao, config.registrarLog) { LogTreino.marcadas(contexto) }
 
     var chaveIa by remember { mutableStateOf(config.nvidiaApiKey) }
     var modeloIa by remember { mutableStateOf(config.nvidiaModelo) }
@@ -69,6 +71,10 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
     val conectada by EstadoLeitor.ativo.collectAsState()
     val habilitada = Permissoes.acessibilidadeHabilitada(contexto)
     val sobreposicao = Permissoes.sobreposicaoAtiva(contexto)
+
+    // Muda quando o binder do Shizuku sobe/cai ou a permissão é respondida.
+    val versaoShizuku by PonteShizuku.versao.collectAsState()
+    var resultadoShizuku by remember { mutableStateOf("") }
 
     BackHandler { aoVoltar() }
 
@@ -136,6 +142,53 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
             }
 
             SecaoExpansivel(
+                titulo = "Shizuku (experimental)",
+                resumo = remember(versaoShizuku) { PonteShizuku.resumo(contexto) },
+            ) {
+                LinhaResumo(
+                    "Shizuku instalado",
+                    if (PonteShizuku.instalado(contexto)) "sim" else "não",
+                )
+                LinhaResumo("Serviço rodando", if (PonteShizuku.vivo()) "sim" else "não")
+                LinhaResumo(
+                    "Permissão do app",
+                    if (PonteShizuku.autorizado()) "concedida" else "pendente",
+                )
+                LinhaAcao(
+                    titulo = "Pedir permissão ao Shizuku",
+                    descricao = "abre o diálogo de autorização do Shizuku",
+                    onClick = { PonteShizuku.pedirPermissao() },
+                )
+                LinhaAcao(
+                    titulo = "Religar acessibilidade",
+                    descricao = "usa o shell do Shizuku para reativar o serviço do Ponto Verde",
+                    onClick = {
+                        escopo.launch {
+                            resultadoShizuku = "religando…"
+                            resultadoShizuku = withContext(Dispatchers.IO) {
+                                PonteShizuku.religarAcessibilidade()
+                            }
+                        }
+                    },
+                )
+                if (resultadoShizuku.isNotBlank()) {
+                    Text(
+                        resultadoShizuku,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                Text(
+                    "O Shizuku precisa estar iniciado (abra o app do Shizuku e confira " +
+                        "que está em execução). Sem ele, o app continua funcionando e a " +
+                        "acessibilidade volta pelas configurações do sistema.",
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                )
+            }
+
+            SecaoExpansivel(
                 titulo = "Comportamento",
                 resumo = "modo rápido, ler qualquer app e diagnóstico",
             ) {
@@ -173,7 +226,8 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
 
             SecaoExpansivel(
                 titulo = "Log de treino",
-                resumo = "${resumoLog.eventos} eventos · ${resumoLog.kilobytes} KB",
+                resumo = "${resumoLog.eventos} eventos · ${marcadas} marcadas · " +
+                    "${resumoLog.kilobytes} KB",
             ) {
                 LinhaSwitch(
                     titulo = "Registrar cada leitura",
@@ -184,6 +238,7 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
                         logVersao++
                     },
                 )
+                LinhaResumo("leituras marcadas como erradas", marcadas.toString())
                 LinhaAcao(
                     titulo = "Exportar ZIP para Downloads",
                     descricao = "junta tudo em Download/Ponto Verde",
@@ -204,7 +259,9 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
                     },
                 )
                 Text(
-                    "Cada evento guarda oferta_*.json + oferta_*.jpg. Para puxar no PC:\n" +
+                    "Cada evento guarda oferta_*.json + oferta_*.jpg. O botão " +
+                        "\"leitura errada\" do card marca o evento do momento " +
+                        "(campo leitura_errada no JSON). Para puxar no PC:\n" +
                         "adb pull \"/sdcard/Download/Ponto Verde\"",
                     fontSize = 11.sp,
                     modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
@@ -363,10 +420,10 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
 
             SecaoExpansivel(
                 titulo = "Sobre",
-                resumo = "Ponto Verde 0.2.2 · uso pessoal",
+                resumo = "Ponto Verde 0.2.3 · uso pessoal",
             ) {
                 Text(
-                    "Ponto Verde 0.2.2 · uso pessoal · internet só com o corretor IA ligado",
+                    "Ponto Verde 0.2.3 · uso pessoal · internet só com o corretor IA ligado",
                     fontSize = 12.sp,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
