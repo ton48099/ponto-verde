@@ -92,7 +92,7 @@ import java.util.Locale
 private fun mesmoDia(epoch: Long, dia: LocalDate): Boolean =
     Instant.ofEpochMilli(epoch).atZone(ZoneId.systemDefault()).toLocalDate() == dia
 
-/** Quando foi a última oferta lida, para dar para ver que o leitor parou. */
+/** Quando foi a última oferta lida, mostrada na notificação da vigia. */
 private fun textoUltimaLeitura(epoch: Long?): String {
     if (epoch == null) return "Nenhuma oferta lida desde que o app abriu."
     val quando = Instant.ofEpochMilli(epoch)
@@ -248,8 +248,8 @@ fun PontoVerdeRoot() {
 }
 
 /**
- * Estado da vigia: notificação permanente com a hora da última oferta e aviso
- * quando o leitor passa muito tempo sem ler.
+ * Estado da vigia: notificação permanente com a hora da última oferta e um
+ * cronômetro que continua andando mesmo com o app fechado.
  */
 @Composable
 private fun VigiaDoCopiloto(
@@ -270,12 +270,10 @@ private fun VigiaDoCopiloto(
             when {
                 !notificacoesOk ->
                     "Sem permissão de notificação: a vigia não tem como mostrar a hora da " +
-                        "última oferta nem avisar quando o leitor parar."
+                        "última oferta."
                 ligada ->
                     "Fica na gaveta de notificações com a hora da última oferta e um " +
-                        "cronômetro que continua contando mesmo se o Android matar o app. " +
-                        "Passando de ${VigiaDoLeitor.LIMITE_MINUTOS} min sem ler, o celular " +
-                        "apita e vibra."
+                        "cronômetro que continua contando mesmo se o Android matar o app."
                 else ->
                     "A vigia aparece quando o copiloto está ligado e o serviço de " +
                         "acessibilidade conectado."

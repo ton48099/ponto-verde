@@ -23,6 +23,7 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.pontoverde.app.BuildConfig
 import com.pontoverde.app.PontoVerdeApp
 import com.pontoverde.app.core.Alertas
 import com.pontoverde.app.core.AppOrigem
@@ -141,7 +142,23 @@ class LeitorDeOfertasService : AccessibilityService() {
         narrador?.fechar()
         reconhecedor?.close()
         reconhecedor = null
-        VigiaDoLeitor.desligar(this)
+        // Se o copiloto está ligado e o componente continua na lista do
+        // sistema, a queda foi do sistema (DeX/display removido): mantém o
+        // alarme para o vigia tentar religar. Só desliga de vez quando o
+        // usuário desligou a captura ou quando o próprio componente saiu da
+        // lista (aí foi o usuário que desativou nas configurações).
+        val cfg = runCatching { PontoVerdeApp.instancia.prefs.estado.value }.getOrNull()
+        val listado = runCatching {
+            val atual = android.provider.Settings.Secure.getString(
+                contentResolver,
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            ).orEmpty()
+            val eu = android.content.ComponentName(this, LeitorDeOfertasService::class.java)
+                .flattenToString()
+            atual.split(':').any { it == eu }
+        }.getOrDefault(false)
+        if (cfg?.capturaLigada == true && listado) VigiaDoLeitor.acordar(this)
+        else VigiaDoLeitor.desligar(this)
         escopo.cancel()
         super.onDestroy()
     }
@@ -505,37 +522,7 @@ class LeitorDeOfertasService : AccessibilityService() {
 
         escopo.launch {
             try {
-                var lido = ParserOferta.ler(texto)
-                var fonte = "auto"
-                var iaBruta: String? = null
-
-                // Corretor opcional: só chama a rede quando o parser local não
-                // entendeu (ou quando o usuário pediu IA em toda leitura).
-                // Duração zero é o sinal mais confiável de tela que não é
-                // oferta (histórico, promoção, "passageiro a caminho" com o
-                // km/h do velocímetro). Nesses casos vale perguntar à IA antes
-                // de descartar, porque o cartão real sempre traz minutos.
-                //
-                // Sem nenhum "R$" no texto, porém, nem vale gastar rede: em uma
-                // manhã inteira foram 662 telas de mapa enviadas à IA para ela
-                // responder "não é oferta".
-                if (CorretorIA.disponivel(cfg) &&
-                    pareceOferta(texto) &&
-                    (lido == null || lido.kmTrecho <= 0 || lido.minTrecho <= 0 || cfg.iaSempre)
-                ) {
-                    withContext(Dispatchers.Main) { agendarVigia() }
-                    val correcao = CorretorIA.corrigir(cfg, texto)
-                    iaBruta = correcao.bruto
-                    if (correcao.lido != null) {
-                        lido = correcao.lido
-                        fonte = "ia"
-                    }
-                    Log.i(
-                        TAG,
-                        "corretor IA: ${correcao.erro ?: "ok"} · " +
-                            "leu=${correcao.lido != null}",
-                    )
-                }
+                val lido = ParserOferta.ler(texto)
 
                 // Sem duração não é oferta. Antes isso virava card verde com
                 // R$/h = 0 (o 99 de "passageiro a caminho" e o histórico do
@@ -565,7 +552,7 @@ class LeitorDeOfertasService : AccessibilityService() {
                 // Log de treino: imagem + OCR bruto + o que o parser entendeu.
                 // Roda antes de reciclar o bitmap e nunca derruba a leitura.
                 var logDoEvento: String? = null
-                if (cfg.registrarLog && !repetida) {
+                if (cfg.registrarLog && !BuildConfig.MODO_PRESENTE && !repetida) {
                     logDoEvento = withContext(Dispatchers.IO) {
                         LogTreino.registrar(
                             context = this@LeitorDeOfertasService,
@@ -576,8 +563,6 @@ class LeitorDeOfertasService : AccessibilityService() {
                             avaliacao = avaliacao,
                             bitmap = recorte,
                             tela = tela,
-                            fonte = fonte,
-                            iaBruta = iaBruta,
                         )
                     }
                 }
@@ -590,6 +575,17 @@ class LeitorDeOfertasService : AccessibilityService() {
                     return@launch
                 }
 
+                if (oferta == null || avaliacao == null) {
+                    Log.i(TAG, "sem campos. OCR: " + texto.replace('\n', ' ').take(300))
+                    recorte.recycle()
+                    withContext(Dispatchers.Main) {
+                        falharLeitura(app, cfg, janela, pacote)
+                    }
+                    return@launch
+                }
+
+                // Print só de oferta. Antes cada tela de mapa/histórico virava
+                // um JPG: 79 mil arquivos e 11 GB em 12 dias no aparelho.
                 val print = if (cfg.salvarPrint) {
                     withContext(Dispatchers.IO) {
                         Prints.salvar(this@LeitorDeOfertasService, recorte)
@@ -598,21 +594,11 @@ class LeitorDeOfertasService : AccessibilityService() {
                     null
                 }
 
-                if (oferta == null || avaliacao == null) {
-                    Log.i(TAG, "sem campos. OCR: " + texto.replace('\n', ' ').take(300))
-                    if (print != null) Log.i(TAG, "print de diagnóstico: $print")
-                    recorte.recycle()
-                    withContext(Dispatchers.Main) {
-                        falharLeitura(app, cfg, janela, pacote)
-                    }
-                    return@launch
-                }
-
                 val textoGuardar = if (cfg.salvarTexto) texto.take(4000) else null
                 Log.i(
                     TAG,
                     "oferta ${oferta.valor} · ${oferta.kmTrecho} km · ${oferta.minTrecho} min · " +
-                        "embarque ${oferta.kmEmbarque} → ${avaliacao.corFinal} (fonte=$fonte)",
+                        "embarque ${oferta.kmEmbarque} → ${avaliacao.corFinal}",
                 )
 
                 withContext(Dispatchers.IO) {
@@ -646,9 +632,13 @@ class LeitorDeOfertasService : AccessibilityService() {
                         cfg = cfg,
                         aoClicar = { cancelarRecusa() },
                         segundosRestantesRecusa = segundosRestantesRecusa,
-                        aoMarcarErrado = {
-                            cancelarRecusa()
-                            marcarLeituraErrada(ultimoLog)
+                        aoMarcarErrado = if (cfg.registrarLog && !BuildConfig.MODO_PRESENTE) {
+                            {
+                                cancelarRecusa()
+                                marcarLeituraErrada(ultimoLog)
+                            }
+                        } else {
+                            null
                         },
                     )
                     EstadoLeitor.ultimaCor.value = avaliacao.corFinal
@@ -733,9 +723,13 @@ class LeitorDeOfertasService : AccessibilityService() {
                 cfg = cfg,
                 aoClicar = { cancelarRecusa() },
                 segundosRestantesRecusa = segundosRestantesRecusa,
-                aoMarcarErrado = {
-                    cancelarRecusa()
-                    marcarLeituraErrada(ultimoLog)
+                aoMarcarErrado = if (cfg.registrarLog && !BuildConfig.MODO_PRESENTE) {
+                    {
+                        cancelarRecusa()
+                        marcarLeituraErrada(ultimoLog)
+                    }
+                } else {
+                    null
                 },
             )
         }
@@ -746,6 +740,7 @@ class LeitorDeOfertasService : AccessibilityService() {
      * do log (imagem + OCR + o que o parser entendeu) para revisão depois.
      */
     private fun marcarLeituraErrada(caminho: String?) {
+        if (BuildConfig.MODO_PRESENTE) return
         if (caminho.isNullOrBlank()) {
             Toast.makeText(
                 this,
@@ -765,14 +760,6 @@ class LeitorDeOfertasService : AccessibilityService() {
             }
         }
     }
-
-    /**
-     * Tem "cara" de oferta: existe algum valor em reais no texto. É só um
-     * filtro barato antes da rede — telas de mapa e navegação não têm "R$" e
-     * não precisam de IA para serem descartadas. Quem decide continua sendo o
-     * parser e, quando ele fica em dúvida, a IA.
-     */
-    private fun pareceOferta(texto: String): Boolean = RE_VALOR.containsMatchIn(texto)
 
     private fun tentarRecusar() {
         val raiz: AccessibilityNodeInfo? = rootInActiveWindow
@@ -848,9 +835,6 @@ class LeitorDeOfertasService : AccessibilityService() {
         const val TAG = "PontoVerde"
         const val TURBO_MS = 500L
         const val VIGIA_MS = 20_000L
-
-        /** "R$ 11,70", "R$17,15" e as trocas que o OCR costuma fazer (RS, R5). */
-        private val RE_VALOR = Regex("""(?i)\bR\s*[$5S]\s*\d{1,3}(?:[.,]\d{1,2})?""")
 
         /**
          * Por quanto tempo a mesma oferta é considerada repetida. O card da

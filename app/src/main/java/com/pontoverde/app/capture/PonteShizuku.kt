@@ -72,24 +72,25 @@ object PonteShizuku {
     }
 
     /**
-     * Acrescenta o serviço do Ponto Verde à lista de acessibilidade do sistema
-     * (sem apagar os outros serviços já ligados) e liga a chave geral.
+     * Força o sistema a religar o serviço de acessibilidade do Ponto Verde.
+     *
+     * Não basta acrescentar o serviço à lista: quando o Android mata o processo
+     * no DeX, o serviço fica "enabled" mas sem binding, e reescrever o mesmo
+     * valor não faz o sistema religar. Por isso tira e recoloca o componente,
+     * preservando os outros serviços que o usuário tenha ligado.
      *
      * Bloqueante: chamar fora da thread principal. Devolve uma frase para a tela.
      */
     fun religarAcessibilidade(): String {
         if (!autorizado()) return "sem permissão do Shizuku"
 
-        // `settings get` devolve "null" quando nunca houve nada ligado.
         val comando = """
             atual=${'$'}(settings get secure enabled_accessibility_services)
-            if [ "${'$'}atual" = "null" ] || [ -z "${'$'}atual" ]; then
-              novo="$servico"
-            elif echo "${'$'}atual" | grep -qF "$servico"; then
-              novo="${'$'}atual"
-            else
-              novo="${'$'}atual:$servico"
-            fi
+            if [ "${'$'}atual" = "null" ]; then atual=""; fi
+            sem=${'$'}(echo "${'$'}atual" | sed "s#:$servico##g; s#$servico:##g; s#^$servico${'$'}##")
+            settings put secure enabled_accessibility_services "${'$'}sem"
+            sleep 0.4
+            if [ -z "${'$'}sem" ]; then novo="$servico"; else novo="${'$'}sem:$servico"; fi
             settings put secure enabled_accessibility_services "${'$'}novo"
             settings put secure accessibility_enabled 1
             settings get secure enabled_accessibility_services

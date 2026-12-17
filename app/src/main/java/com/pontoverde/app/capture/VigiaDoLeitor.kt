@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import com.pontoverde.app.MainActivity
+import com.pontoverde.app.PontoVerdeApp
 import com.pontoverde.app.R
 import java.time.Instant
 import java.time.ZoneId
@@ -24,14 +25,14 @@ import java.time.format.DateTimeFormatter
  * 1. **Notificação permanente** com a hora da última oferta lida e um cronômetro
  *    ("há 3 min"). O cronômetro é desenhado pelo próprio sistema a partir do
  *    horário gravado, então ele **continua contando mesmo se o Android matar o
- *    app** — a notificação fica na gaveta com o tempo certo. Não dá para sozinho
- *    emitir som depois da morte do processo.
+ *    app** — a notificação fica na gaveta com o tempo certo.
  * 2. **Alarme** marcado para [LIMITE_MS] depois de cada leitura. Ele acorda o app
- *    (mesmo morto) e [VigiaRecebedor] publica o aviso sonoro quando a última
- *    leitura passou do limite. Cada leitura nova remarca o alarme.
+ *    (mesmo morto) e [VigiaRecebedor] aproveita para religar a acessibilidade
+ *    quando o sistema desligou o serviço (troca de modo do DeX). Cada leitura
+ *    nova remarca o alarme.
  *
- * Como o copiloto é uma ferramenta de trabalho, o aviso é do tipo "parou de
- * funcionar", não um lembrete: usa canal de importância alta, com som e vibração.
+ * Não há mais aviso sonoro: a notificação permanente já mostra há quanto tempo
+ * o copiloto não lê nada.
  */
 object VigiaDoLeitor {
 
@@ -42,25 +43,12 @@ object VigiaDoLeitor {
 
     private const val TAG = "PontoVerde"
     private const val CANAL_ATIVO = "vigia_ativo"
-    private const val CANAL_ALERTA = "vigia_alerta"
     private const val ID_ATIVO = 101
-    private const val ID_ALERTA = 102
     private const val PREFS = "vigia"
     private const val CHAVE_ULTIMA = "ultima"
     private const val PEDIDO_ALARME = 55
     private const val PEDIDO_ABRIR = 56
     private val HORA: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-
-    /**
-     * Minutos parados, quando já passaram do limite. Nulo enquanto está tudo bem
-     * ou quando nunca houve leitura. Puro, para o teste não precisar de Android.
-     */
-    fun minutosParado(agora: Long, ultima: Long?): Long? {
-        if (ultima == null || ultima <= 0L) return null
-        if (agora < ultima) return null
-        val minutos = (agora - ultima) / 60_000L
-        return if (agora - ultima >= LIMITE_MS) minutos else null
-    }
 
     fun podeNotificar(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -74,8 +62,25 @@ object VigiaDoLeitor {
     fun ligar(context: Context) {
         criarCanais(context)
         atualizarAtiva(context)
-        val ultima = ultimaLeitura(context) ?: return
-        agendar(context, ultima + LIMITE_MS)
+        // Mesmo sem nenhuma leitura ainda, o alarme é armado: é ele que acorda
+        // o app depois de o Android matar o processo (inclusive na troca de
+        // modo do DeX). Antes, sem leitura, o alarme nunca era marcado.
+        val ultima = ultimaLeitura(context)
+        agendar(context, (ultima ?: System.currentTimeMillis()) + LIMITE_MS)
+    }
+
+    /** Remarca o próximo alarme depois de o recebedor acordar. */
+    fun rearmar(context: Context) {
+        agendar(context, System.currentTimeMillis() + LIMITE_MS)
+    }
+
+    /**
+     * Chama o vigia logo depois de uma queda do serviço, sem esperar os
+     * [LIMITE_MINUTOS] minutos. É o que dá ao recebedor a chance de religar a
+     * acessibilidade enquanto o sistema ainda está com o componente na lista.
+     */
+    fun acordar(context: Context) {
+        agendar(context, System.currentTimeMillis() + 30_000L)
     }
 
     /** Chamado a cada oferta lida: atualiza a notificação e remarca o alarme. */
@@ -83,34 +88,13 @@ object VigiaDoLeitor {
         val agora = System.currentTimeMillis()
         prefs(context).edit().putLong(CHAVE_ULTIMA, agora).apply()
         atualizarAtiva(context)
-        gerenciador(context).cancel(ID_ALERTA)
         agendar(context, agora + LIMITE_MS)
     }
 
     /** Copiloto desligado ou serviço encerrado: a vigia não tem mais o que vigiar. */
     fun desligar(context: Context) {
         cancelarAlarme(context)
-        val nm = gerenciador(context)
-        nm.cancel(ID_ATIVO)
-        nm.cancel(ID_ALERTA)
-    }
-
-    fun avisarParada(context: Context, minutos: Long) {
-        if (!podeNotificar(context)) return
-        criarCanais(context)
-        val texto = "Nenhuma oferta lida há $minutos min. Confira se o copiloto " +
-            "continua conectado."
-        val aviso = Notification.Builder(context, CANAL_ALERTA)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("O copiloto parou de ler")
-            .setContentText(texto)
-            .setStyle(Notification.BigTextStyle().bigText(texto))
-            .setContentIntent(abrirApp(context))
-            .setCategory(Notification.CATEGORY_ALARM)
-            .setAutoCancel(true)
-            .build()
-        gerenciador(context).notify(ID_ALERTA, aviso)
-        Log.i(TAG, "vigia: aviso de leitor parado há $minutos min")
+        gerenciador(context).cancel(ID_ATIVO)
     }
 
     private fun atualizarAtiva(context: Context) {
@@ -142,6 +126,9 @@ object VigiaDoLeitor {
 
     private fun criarCanais(context: Context) {
         val nm = gerenciador(context)
+        // O canal do aviso de inatividade saiu na 0.2.7. O Android guarda os
+        // canais antigos entre versões, então apaga o que sobrou na atualização.
+        nm.deleteNotificationChannel("vigia_alerta")
         val ativo = NotificationChannel(
             CANAL_ATIVO,
             "Copiloto ativo",
@@ -150,15 +137,7 @@ object VigiaDoLeitor {
             description = "Hora da última oferta lida, sempre visível"
             setShowBadge(false)
         }
-        val alerta = NotificationChannel(
-            CANAL_ALERTA,
-            "Leitor parado",
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = "Avisa quando o copiloto fica sem ler ofertas"
-        }
         nm.createNotificationChannel(ativo)
-        nm.createNotificationChannel(alerta)
     }
 
     private fun agendar(context: Context, quando: Long) {
@@ -202,12 +181,38 @@ object VigiaDoLeitor {
 /**
  * Acorda para conferir a vigia. Recebe o alarme marcado em cada leitura e é a
  * única parte que ainda funciona depois de o Android matar o processo do app.
+ *
+ * Tenta religar o serviço de acessibilidade pelo Shizuku quando o processo
+ * voltou mas o serviço continua fora do ar — é o que acontecia no DeX quando o
+ * sistema matava o app na troca de modo.
  */
 class VigiaRecebedor : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val ultima = VigiaDoLeitor.ultimaLeitura(context) ?: return
-        val minutos = VigiaDoLeitor.minutosParado(System.currentTimeMillis(), ultima) ?: return
-        VigiaDoLeitor.avisarParada(context, minutos)
+        val pendente = goAsync()
+        val app = context.applicationContext
+        Thread {
+            try {
+                val cfg = PontoVerdeApp.instancia.prefs.estado.value
+                if (cfg.capturaLigada && !EstadoLeitor.ativo.value) {
+                    // Deixa o sistema terminar de religar sozinho, se for o caso.
+                    Thread.sleep(2500)
+                    if (!EstadoLeitor.ativo.value) {
+                        val resultado = PonteAcessibilidade.religar()
+                        Log.i(TAG, "vigia: serviço fora do ar; religar: $resultado")
+                    }
+                }
+                VigiaDoLeitor.rearmar(app)
+            } catch (t: Throwable) {
+                Log.w(TAG, "vigia: falha ao conferir: ${t.message}")
+                VigiaDoLeitor.rearmar(app)
+            } finally {
+                pendente.finish()
+            }
+        }.start()
+    }
+
+    private companion object {
+        const val TAG = "PontoVerde"
     }
 }

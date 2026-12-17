@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,14 +29,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pontoverde.app.BuildConfig
 import com.pontoverde.app.PontoVerdeApp
-import com.pontoverde.app.capture.CorretorIA
 import com.pontoverde.app.capture.EstadoLeitor
 import com.pontoverde.app.capture.LogTreino
 import com.pontoverde.app.capture.Permissoes
+import com.pontoverde.app.capture.PonteAcessibilidade
 import com.pontoverde.app.capture.PonteShizuku
 import com.pontoverde.app.core.Cor
 import com.pontoverde.app.core.Formato
@@ -60,13 +59,12 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
     val registros by app.repositorio.registros.collectAsState()
     var confirmarLimpeza by remember { mutableStateOf(false) }
     var logVersao by remember { mutableStateOf(0) }
-    val resumoLog = remember(logVersao, config.registrarLog) { LogTreino.resumo(contexto) }
-    val marcadas = remember(logVersao, config.registrarLog) { LogTreino.marcadas(contexto) }
-
-    var chaveIa by remember { mutableStateOf(config.nvidiaApiKey) }
-    var modeloIa by remember { mutableStateOf(config.nvidiaModelo) }
-    var enderecoIa by remember { mutableStateOf(config.nvidiaEndpoint) }
-    var resultadoTeste by remember { mutableStateOf("") }
+    val resumoLog = remember(logVersao, config.registrarLog) {
+        if (BuildConfig.MODO_PRESENTE) LogTreino.Resumo(0, 0) else LogTreino.resumo(contexto)
+    }
+    val marcadas = remember(logVersao, config.registrarLog) {
+        if (BuildConfig.MODO_PRESENTE) 0 else LogTreino.marcadas(contexto)
+    }
 
     val conectada by EstadoLeitor.ativo.collectAsState()
     val habilitada = Permissoes.acessibilidadeHabilitada(contexto)
@@ -154,6 +152,10 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
                     "Permissão do app",
                     if (PonteShizuku.autorizado()) "concedida" else "pendente",
                 )
+                LinhaResumo(
+                    "Religar sem Shizuku (adb)",
+                    if (PonteAcessibilidade.diretoDisponivel()) "concedido" else "pendente",
+                )
                 LinhaAcao(
                     titulo = "Pedir permissão ao Shizuku",
                     descricao = "abre o diálogo de autorização do Shizuku",
@@ -161,12 +163,12 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
                 )
                 LinhaAcao(
                     titulo = "Religar acessibilidade",
-                    descricao = "usa o shell do Shizuku para reativar o serviço do Ponto Verde",
+                    descricao = "caminho direto (se concedido) ou shell do Shizuku",
                     onClick = {
                         escopo.launch {
                             resultadoShizuku = "religando…"
                             resultadoShizuku = withContext(Dispatchers.IO) {
-                                PonteShizuku.religarAcessibilidade()
+                                PonteAcessibilidade.religar()
                             }
                         }
                     },
@@ -210,12 +212,14 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
                     ligado = config.avisarFalha,
                     onChange = { v -> alterar { it.copy(avisarFalha = v) } },
                 )
-                LinhaSwitch(
-                    titulo = "Guardar texto lido",
-                    descricao = "útil para calibrar o OCR",
-                    ligado = config.salvarTexto,
-                    onChange = { v -> alterar { it.copy(salvarTexto = v) } },
-                )
+                if (!BuildConfig.MODO_PRESENTE) {
+                    LinhaSwitch(
+                        titulo = "Guardar texto lido",
+                        descricao = "útil para calibrar o OCR",
+                        ligado = config.salvarTexto,
+                        onChange = { v -> alterar { it.copy(salvarTexto = v) } },
+                    )
+                }
                 LinhaSwitch(
                     titulo = "Recusa automática (experimental)",
                     descricao = "recusa ofertas vermelhas após 5 s se você não tocar no card",
@@ -224,162 +228,50 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
                 )
             }
 
-            SecaoExpansivel(
-                titulo = "Log de treino",
-                resumo = "${resumoLog.eventos} eventos · ${marcadas} marcadas · " +
-                    "${resumoLog.kilobytes} KB",
-            ) {
-                LinhaSwitch(
-                    titulo = "Registrar cada leitura",
-                    descricao = "salva a imagem recortada, o OCR bruto e o que o parser entendeu",
-                    ligado = config.registrarLog,
-                    onChange = { v ->
-                        alterar { it.copy(registrarLog = v) }
-                        logVersao++
-                    },
-                )
-                LinhaResumo("leituras marcadas como erradas", marcadas.toString())
-                LinhaAcao(
-                    titulo = "Exportar ZIP para Downloads",
-                    descricao = "junta tudo em Download/Ponto Verde",
-                    onClick = { exportarLog(compartilhar = false) },
-                )
-                LinhaAcao(
-                    titulo = "Compartilhar ZIP",
-                    descricao = "manda o log por WhatsApp, Drive ou e-mail",
-                    onClick = { exportarLog(compartilhar = true) },
-                )
-                LinhaAcao(
-                    titulo = "Apagar log de treino",
-                    descricao = "remove imagens e JSONs já gravados",
-                    onClick = {
-                        LogTreino.limpar(contexto)
-                        logVersao++
-                        Toast.makeText(contexto, "Log apagado", Toast.LENGTH_SHORT).show()
-                    },
-                )
-                Text(
-                    "Cada evento guarda oferta_*.json + oferta_*.jpg. O botão " +
-                        "\"leitura errada\" do card marca o evento do momento " +
-                        "(campo leitura_errada no JSON). Para puxar no PC:\n" +
-                        "adb pull \"/sdcard/Download/Ponto Verde\"",
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
-                )
-            }
-
-            SecaoExpansivel(
-                titulo = "Corretor IA (NVIDIA Nemotron)",
-                resumo = if (config.corretorIA) {
-                    "ligado · ${config.nvidiaModelo.ifBlank { CorretorIA.MODELO_PADRAO }}"
-                } else {
-                    "desligado · nada sai do aparelho"
-                },
-            ) {
-                LinhaSwitch(
-                    titulo = "Usar corretor IA",
-                    descricao = "quando o parser local não entende, manda o OCR bruto para a API",
-                    ligado = config.corretorIA,
-                    onChange = { v -> alterar { it.copy(corretorIA = v) } },
-                )
-                LinhaSwitch(
-                    titulo = "IA em todas as leituras",
-                    descricao = "mais lento e gasta mais requisições; usa a IA mesmo quando o parser entendeu",
-                    ligado = config.iaSempre,
-                    onChange = { v -> alterar { it.copy(iaSempre = v) } },
-                )
-                OutlinedTextField(
-                    value = chaveIa,
-                    onValueChange = { chaveIa = it },
-                    label = { Text("API key da NVIDIA") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                )
-                OutlinedTextField(
-                    value = modeloIa,
-                    onValueChange = { modeloIa = it },
-                    label = { Text("Modelo") },
-                    placeholder = { Text(CorretorIA.MODELO_PADRAO) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                )
-                OutlinedTextField(
-                    value = enderecoIa,
-                    onValueChange = { enderecoIa = it },
-                    label = { Text("Endpoint") },
-                    placeholder = { Text(CorretorIA.ENDERECO_PADRAO) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                )
-                LinhaAcao(
-                    titulo = "Salvar configuração da IA",
-                    descricao = "grava a chave nas preferências do app",
-                    onClick = {
-                        alterar {
-                            it.copy(
-                                nvidiaApiKey = chaveIa.trim(),
-                                nvidiaModelo = modeloIa.trim(),
-                                nvidiaEndpoint = enderecoIa.trim(),
-                            )
-                        }
-                        Toast.makeText(contexto, "Configuração salva", Toast.LENGTH_SHORT).show()
-                    },
-                )
-                LinhaAcao(
-                    titulo = "Testar conexão",
-                    descricao = "manda uma oferta de exemplo e mostra o que a IA respondeu",
-                    onClick = {
-                        escopo.launch {
-                            resultadoTeste = "testando…"
-                            val teste = config.copy(
-                                nvidiaApiKey = chaveIa.trim(),
-                                nvidiaModelo = modeloIa.trim(),
-                                nvidiaEndpoint = enderecoIa.trim(),
-                            )
-                            val r = CorretorIA.corrigir(teste, CorretorIA.AMOSTRA)
-                            resultadoTeste = if (r.lido != null) {
-                                "ok · R$ ${Formato.dinheiro(r.lido.valor)} · " +
-                                    "${r.lido.kmTrecho} km · ${r.lido.minTrecho} min"
-                            } else {
-                                "falhou · ${r.erro ?: "resposta sem oferta"}\n" +
-                                    r.bruto.take(300)
-                            }
-                        }
-                    },
-                )
-                LinhaAcao(
-                    titulo = "Listar modelos da conta",
-                    descricao = "mostra os IDs que a sua API key pode usar",
-                    onClick = {
-                        escopo.launch {
-                            resultadoTeste = "consultando…"
-                            val ids = CorretorIA.modelos(
-                                config.copy(nvidiaApiKey = chaveIa.trim()),
-                            )
-                            resultadoTeste = if (ids.isEmpty()) {
-                                "nenhum modelo (chave inválida ou sem rede)"
-                            } else {
-                                ids.take(15).joinToString("\n")
-                            }
-                        }
-                    },
-                )
-                if (resultadoTeste.isNotBlank()) {
+            if (!BuildConfig.MODO_PRESENTE) {
+                SecaoExpansivel(
+                    titulo = "Log de treino",
+                    resumo = "${resumoLog.eventos} eventos · ${marcadas} marcadas · " +
+                        "${resumoLog.kilobytes} KB",
+                ) {
+                    LinhaSwitch(
+                        titulo = "Registrar cada leitura",
+                        descricao = "salva a imagem recortada, o OCR bruto e o que o parser entendeu",
+                        ligado = config.registrarLog,
+                        onChange = { v ->
+                            alterar { it.copy(registrarLog = v) }
+                            logVersao++
+                        },
+                    )
+                    LinhaResumo("leituras marcadas como erradas", marcadas.toString())
+                    LinhaAcao(
+                        titulo = "Exportar ZIP para Downloads",
+                        descricao = "junta tudo em Download/Ponto Verde",
+                        onClick = { exportarLog(compartilhar = false) },
+                    )
+                    LinhaAcao(
+                        titulo = "Compartilhar ZIP",
+                        descricao = "manda o log por WhatsApp, Drive ou e-mail",
+                        onClick = { exportarLog(compartilhar = true) },
+                    )
+                    LinhaAcao(
+                        titulo = "Apagar log de treino",
+                        descricao = "remove imagens e JSONs já gravados",
+                        onClick = {
+                            LogTreino.limpar(contexto)
+                            logVersao++
+                            Toast.makeText(contexto, "Log apagado", Toast.LENGTH_SHORT).show()
+                        },
+                    )
                     Text(
-                        resultadoTeste,
+                        "Cada evento guarda oferta_*.json + oferta_*.jpg. O botão " +
+                            "\"leitura errada\" do card marca o evento do momento " +
+                            "(campo leitura_errada no JSON). Para puxar no PC:\n" +
+                            "adb pull \"/sdcard/Download/Ponto Verde\"",
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(top = 8.dp),
+                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
                     )
                 }
-                Text(
-                    "Aviso: com o corretor ligado o app passa a usar internet. A chave fica " +
-                        "salva nas preferências do app, em texto simples — use uma chave só " +
-                        "para este teste e revogue depois.",
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                )
             }
 
             SecaoExpansivel(
@@ -420,16 +312,21 @@ fun TelaDev(aoVoltar: () -> Unit, aoAbrirCalculadora: () -> Unit) {
 
             SecaoExpansivel(
                 titulo = "Sobre",
-                resumo = "Ponto Verde 0.2.3 · uso pessoal",
+                resumo = "Ponto Verde ${BuildConfig.VERSION_NAME} · " +
+                    if (BuildConfig.MODO_PRESENTE) "versão de presente" else "uso pessoal",
             ) {
                 Text(
-                    "Ponto Verde 0.2.3 · uso pessoal · internet só com o corretor IA ligado",
+                    "Ponto Verde ${BuildConfig.VERSION_NAME} · " +
+                        (if (BuildConfig.MODO_PRESENTE) "versão de presente · " else "") +
+                        "local e sem internet",
                     fontSize = 12.sp,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
                 LinhaResumo("apps monitorados", config.appsLigados.size.toString())
                 LinhaResumo("print das ofertas", if (config.salvarPrint) "ligado" else "desligado")
-                LinhaResumo("log de treino", if (config.registrarLog) "ligado" else "desligado")
+                if (!BuildConfig.MODO_PRESENTE) {
+                    LinhaResumo("log de treino", if (config.registrarLog) "ligado" else "desligado")
+                }
                 LinhaResumo("modo tablet", if (config.modoTablet) "ligado" else "desligado")
             }
             Spacer(Modifier.height(24.dp))

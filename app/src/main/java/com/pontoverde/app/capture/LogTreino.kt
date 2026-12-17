@@ -15,6 +15,8 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -25,7 +27,7 @@ import java.util.zip.ZipOutputStream
  *  - a imagem recortada que o OCR enxergou;
  *  - o texto bruto devolvido pelo ML Kit;
  *  - o que o parser local entendeu;
- *  - a avaliação final e a resposta da IA, quando houver.
+ *  - a avaliação final calculada pelo parser local.
  *
  * A ideia é calibrar as heurísticas do parser com ofertas reais: quando uma
  * leitura erra, dá para ver exatamente o que a tela mostrava e o que o OCR
@@ -42,6 +44,22 @@ object LogTreino {
 
     /** Lista barata só para a tela de dev contar as leituras marcadas. */
     private const val MARCADAS = "marcadas.txt"
+
+    /**
+     * Retenção do log: cada evento ocupa ~190 KB (JSON + JPG), então 2.000
+     * eventos ficam em torno de 380 MB. Sem teto, 12 dias de leituras
+     * automáticas viraram 8,5 GB no aparelho.
+     */
+    private const val MAX_EVENTOS = 2000
+    private const val INTERVALO_PODA_MS = 60_000L
+
+    private val poda = Executors.newSingleThreadExecutor { tarefa ->
+        Thread(tarefa, "log-treino-poda").apply { isDaemon = true }
+    }
+    private val podaAgendada = AtomicBoolean(false)
+
+    @Volatile
+    private var ultimaPoda = 0L
 
     data class Resumo(val eventos: Int, val bytes: Long) {
         val kilobytes: Long get() = bytes / 1024
@@ -73,8 +91,6 @@ object LogTreino {
         avaliacao: Avaliacao?,
         bitmap: Bitmap,
         tela: String,
-        fonte: String,
-        iaBruta: String? = null,
     ): String? = runCatching {
         val dir = pasta(context)
         val agora = System.currentTimeMillis()
@@ -90,19 +106,59 @@ object LogTreino {
             put("epoch_ms", agora)
             put("pacote", pacote)
             put("app", app)
-            put("fonte", fonte)
             put("tela", tela)
             put("imagem", imagem.name)
             put("ocr", texto)
             put("lido", lidoJson(lido))
             put("avaliacao", avaliacaoJson(avaliacao))
-            if (!iaBruta.isNullOrBlank()) put("ia_bruta", iaBruta)
         }
 
         val arquivo = File(dir, "$base.json")
         arquivo.writeText(json.toString(2), Charsets.UTF_8)
+        pedirPoda(dir)
         arquivo.absolutePath
     }.getOrNull()
+
+    /**
+     * Poda em segundo plano, no máximo uma vez por minuto. Nunca apaga evento
+     * marcado como leitura errada: esses são a matéria-prima da calibração.
+     */
+    private fun pedirPoda(dir: File) {
+        val agora = System.currentTimeMillis()
+        if (agora - ultimaPoda < INTERVALO_PODA_MS) return
+        if (!podaAgendada.compareAndSet(false, true)) return
+        ultimaPoda = agora
+        poda.execute {
+            try {
+                podar(dir)
+            } catch (_: Throwable) {
+                // Poda é higiene: falhar aqui não pode afetar a leitura.
+            } finally {
+                podaAgendada.set(false)
+            }
+        }
+    }
+
+    private fun podar(dir: File) {
+        val arquivos = dir.listFiles() ?: return
+        val jsons = arquivos.filter { it.isFile && it.name.endsWith(".json") }
+        if (jsons.size <= MAX_EVENTOS) return
+
+        val marcadas = runCatching {
+            File(dir, MARCADAS).readLines().filter { it.isNotBlank() }.toHashSet()
+        }.getOrDefault(emptySet())
+
+        val remover = jsons
+            .sortedBy { it.lastModified() }
+            .filter { it.name !in marcadas }
+            .take(jsons.size - MAX_EVENTOS)
+
+        remover.forEach { json ->
+            val base = json.name.removeSuffix(".json")
+            File(dir, "$base.jpg").delete()
+            json.delete()
+        }
+    }
 
     /**
      * Marca como errado o evento que já foi gravado. O botão do card chama isto

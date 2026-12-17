@@ -1,6 +1,7 @@
 package com.pontoverde.app.data
 
 import android.content.Context
+import com.pontoverde.app.BuildConfig
 import com.pontoverde.app.core.AppOrigem
 import com.pontoverde.app.core.ConfigAlertas
 import com.pontoverde.app.core.Custos
@@ -66,13 +67,6 @@ data class Configuracao(
     val recusaAutomatica: Boolean = false,
     /** Log de treino: guarda imagem recortada + OCR bruto + resultado de cada leitura. */
     val registrarLog: Boolean = false,
-    /** Corretor opcional via API da NVIDIA (Nemotron). Desligado = nada sai do aparelho. */
-    val corretorIA: Boolean = false,
-    /** Manda toda leitura para a IA, mesmo quando o parser local entendeu. */
-    val iaSempre: Boolean = false,
-    val nvidiaApiKey: String = "",
-    val nvidiaModelo: String = "",
-    val nvidiaEndpoint: String = "",
     val alertas: ConfigAlertas = ConfigAlertas(),
     /** Regra única, aplicada a Uber e 99. */
     val limiaresGlobais: Limiares = Limiares(AppOrigem.UBER),
@@ -153,17 +147,17 @@ class Preferencias(context: Context) {
                 metaDiaria = sp.getFloat("custo_meta_dia", 300f).toDouble(),
             ),
             vozLigada = sp.getBoolean("voz_ligada", false),
-            salvarTexto = sp.getBoolean("salvar_texto", false),
-            salvarPrint = sp.getBoolean("salvar_print", false),
+            // No build de presente o texto bruto do OCR não é guardado e o log
+            // de treino não pode ser ligado. O print da oferta continua, e numa
+            // instalação nova já vem ligado.
+            salvarTexto = if (BuildConfig.MODO_PRESENTE) false
+            else sp.getBoolean("salvar_texto", false),
+            salvarPrint = sp.getBoolean("salvar_print", BuildConfig.MODO_PRESENTE),
             modoTeste = sp.getBoolean("modo_teste", false),
             telaPreta = sp.getBoolean("tela_preta", false),
             recusaAutomatica = sp.getBoolean("recusa_automatica", false),
-            registrarLog = sp.getBoolean("registrar_log", false),
-            corretorIA = sp.getBoolean("corretor_ia", false),
-            iaSempre = sp.getBoolean("ia_sempre", false),
-            nvidiaApiKey = sp.getString("nvidia_api_key", "") ?: "",
-            nvidiaModelo = sp.getString("nvidia_modelo", "") ?: "",
-            nvidiaEndpoint = sp.getString("nvidia_endpoint", "") ?: "",
+            registrarLog = if (BuildConfig.MODO_PRESENTE) false
+            else sp.getBoolean("registrar_log", false),
             alertas = alertas,
             limiaresGlobais = global,
             appsLigados = AppOrigem.reais.filter { sp.getBoolean("app_${it.name}", true) }.toSet(),
@@ -201,11 +195,6 @@ class Preferencias(context: Context) {
             putBoolean("tela_preta", c.telaPreta)
             putBoolean("recusa_automatica", c.recusaAutomatica)
             putBoolean("registrar_log", c.registrarLog)
-            putBoolean("corretor_ia", c.corretorIA)
-            putBoolean("ia_sempre", c.iaSempre)
-            putString("nvidia_api_key", c.nvidiaApiKey)
-            putString("nvidia_modelo", c.nvidiaModelo)
-            putString("nvidia_endpoint", c.nvidiaEndpoint)
             putFloat("alerta_valorMinimo", c.alertas.valorMinimo.toFloat())
             putFloat("alerta_embarqueKm", c.alertas.embarqueMaxKm.toFloat())
             putInt("alerta_embarqueMin", c.alertas.embarqueMaxMin)
@@ -227,6 +216,8 @@ class Preferencias(context: Context) {
             // Restos da época de uma regra por app: já foram migrados para as
             // chaves g_* acima, então saem do arquivo em vez de ficar de lixo.
             CHAVES_ANTIGAS.forEach { remove(it) }
+            // O corretor de IA saiu do app: a chave da NVIDIA não fica guardada.
+            CHAVES_IA.forEach { remove(it) }
         }.apply()
     }
 
@@ -238,6 +229,12 @@ class Preferencias(context: Context) {
             listOf("kmRuim", "kmBom", "horaRuim", "horaBom", "notaRuim", "notaBom")
                 .map { campo -> "${app}_$campo" }
         }
+
+        /** Corretor de IA removido: chave, modelo e endpoint saem do arquivo. */
+        val CHAVES_IA: List<String> = listOf(
+            "corretor_ia", "ia_sempre", "nvidia_api_key",
+            "nvidia_modelo", "nvidia_endpoint",
+        )
     }
 
     private fun lerLista(chave: String): Set<String> =

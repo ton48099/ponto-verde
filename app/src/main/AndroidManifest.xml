@@ -5,20 +5,21 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Só para pedir ao sistema que não mate o copiloto para economizar bateria. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- Vigia do copiloto: notificação com a hora da última oferta e aviso sonoro
-         quando o leitor para de ler. -->
+    <!-- Vigia do copiloto: notificação permanente com a hora da última oferta. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.VIBRATE" />
-
-    <!-- O corretor opcional (NVIDIA Nemotron) precisa de rede. Nada é enviado
-         enquanto a chave "Corretor IA" estiver desligada nas opções de
-         desenvolvedor; sem API key configurada o app não abre conexão. -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Shizuku (opcional): permite pedir ao serviço do Shizuku o shell que
          religa a acessibilidade. Sem o Shizuku instalado nada disto é usado. -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
+    <!-- Caminho alternativo ao Shizuku para religar a acessibilidade, útil no
+         DeX quando o sistema desliga o serviço ao remover um display. Só vale
+         depois de concedida uma vez por adb:
+         adb shell pm grant com.pontoverde.app android.permission.WRITE_SECURE_SETTINGS
+         Sem a concessão, o app cai no Shizuku e, sem ele, avisa na tela. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <queries>
         <!-- Necessário para o Android 11+ deixar o app ver que o Shizuku existe. -->
@@ -40,9 +41,17 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.PontoVerde">
 
+        <!-- Sem isto o DeX mata o processo do copiloto ao entrar/sair do modo
+             desktop (proc_dex_display_disabled), e o serviço de acessibilidade
+             não volta sozinho. É o "keepalive" documentado pela Samsung. -->
+        <meta-data
+            android:name="com.samsung.android.keepalive.density"
+            android:value="true" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -60,7 +69,8 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
-        <!-- Acorda o app para avisar quando a última leitura ficou velha. -->
+        <!-- Acorda o app para conferir o copiloto e religar a acessibilidade
+             quando o sistema a desligou (troca de modo do DeX). -->
         <receiver
             android:name=".capture.VigiaRecebedor"
             android:exported="false" />

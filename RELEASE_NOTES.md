@@ -1,7 +1,39 @@
-# Ponto Verde 0.2.4
+# Ponto Verde 0.2.8
+
+## Versão de presente
+
+Build de release preparado para instalar em outro aparelho, com as ferramentas de
+diagnóstico fora do caminho:
+
+- **Log de treino desligado e apagado.** O build de release não grava imagem/OCR de
+  treino, esconde a seção "Log de treino" das Opções de desenvolvedor e apaga o que
+  tiver sobrado de uma instalação de teste ao abrir o app.
+- **Print das ofertas ligado por padrão.** As capturas das ofertas continuam
+  disponíveis em Ajustes → Dados e no detalhe de cada oferta.
+- **Botão "leitura errada" escondido.** Ele só faz sentido com o log ligado.
+- **Guardar texto lido desligado.** O texto bruto do OCR não é mais gravado.
+- **Sem internet e sem IA.** O app segue local, sem `INTERNET` e sem chaves de API.
+- O build de **debug** continua com log de treino, texto bruto e as opções de
+  calibração para testes.
+
+O APK é assinado com a mesma chave das versões anteriores, para atualizar por cima
+de uma instalação existente por sideload.
+
+## Instalação
+
+Baixe o APK e instale no Android 11+. As permissões continuam as mesmas:
+acessibilidade (ler as ofertas), sobreposição (cartão flutuante) e notificações
+(vigia do copiloto, opcional).
+
+# Ponto Verde 0.2.7
 
 ## Sobre
 Avaliador local de ofertas de corrida para Android. Lê a oferta que aparece na tela dos apps de motorista (Uber, 99, inDrive, iFood, Taxi Machine, Regional), calcula R$/km e R$/h, pinta um cartão com a cor da oferta e guarda tudo num histórico local, dia a dia.
+
+## Novidades na versão 0.2.7
+
+- **Corretor IA removido.** O app lê só com o parser local. Saíram a tela de configuração da NVIDIA, o código da chamada de rede e as chaves `corretor_ia`, `ia_sempre`, `nvidia_api_key`, `nvidia_modelo` e `nvidia_endpoint` — a chave antiga é apagada das preferências ao gravar. O app não pede mais `INTERNET` nem `ACCESS_NETWORK_STATE`.
+- **Aviso de inatividade removido.** Não há mais notificação "O copiloto parou de ler", com som ou vibração. Continuam a notificação permanente "Copiloto ativo" (hora da última oferta) e o alarme que acorda o app para religar a acessibilidade quando o sistema a desliga no DeX.
 
 ## Instalação
 Baixe o APK abaixo e instale no seu Android (requer Android 11+).
@@ -10,7 +42,89 @@ Baixe o APK abaixo e instale no seu Android (requer Android 11+).
 - **Acessibilidade:** para ler ofertas dos apps de motorista
 - **Sobrepor janelas:** para mostrar o cartão flutuante sobre a tela
 - **Notificações:** para o vigia do copiloto (opcional)
-- **Internet:** só usada quando o corretor IA está ligado; desligado por padrão
+
+## Correções na versão 0.2.6
+
+Foco: o copiloto sobreviver ao Samsung DeX, onde o sistema matava o processo e
+o serviço de acessibilidade não voltava sozinho.
+
+Análise de 45.999 leituras reais (13–24/11, Motorola Edge 20 Pro): 1.038
+ofertas classificadas (606 Uber, 432 99), 156 chamadas ao corretor IA e 33
+ofertas recuperadas por ele — o Nemotron ainda ficava na 0.2.6 (removido na 0.2.7). O mesmo log mostrou 79.135
+prints (11 GB) e 91.999 arquivos de treino (8,5 GB) em 12 dias, quase todos de
+tela que não era oferta.
+
+Nova rodada em 25/11 (2.003 leituras, 11:42–16:34): 79 ofertas, 8 chamadas à IA
+(2 usadas) e 123 prints. A poda do log e o print só de oferta seguraram o
+crescimento; o caso novo foi o embarque de 0 km.
+
+- **Embarque de 0 km.** Quando o motorista já está no ponto, o card mostra
+  "1 min 0 km" e o parser descartava esse par. Sobrava só o trecho, e a IA leu
+  o ganho do dia (R$ 49,72) como valor em vez da oferta (R$ 8,38). Agora o par
+  de 0 km vale como embarque quando há "Aceitar"/"Tenho interesse"/"Recusar"
+  ou tarifa por km; sem esses sinais, continua sendo navegação e não
+  classifica. O valor é escolhido pela tarifa (2,99 × 2,8 km ≈ R$ 8,38).
+- **Resposta da IA conferida pela tarifa.** Se o valor devolvido não bate com
+  tarifa × km total (tolerância de 50%), o app recusa em vez de mostrar card
+  verde errado. O prompt também proíbe usar o ganho do dia e pede duração e
+  distância da mesma linha do OCR.
+- **OCR: "1l minutos3.4 km" e "6.,4 km".** O primeiro vira 11 min / 3,4 km;
+  antes a IA lia 1 min e a oferta era descartada pela sanidade de 200 km/h. O
+  segundo vira 6,4 km (separador duplicado pelo OCR).
+- **Print só de oferta.** O print era salvo antes de saber se a leitura era
+  oferta. Agora só oferta classificada gera JPG; mapa, histórico e navegação
+  não ocupam mais espaço.
+- **Log de treino com teto.** 2.000 eventos (~380 MB), podando os mais antigos
+  em segundo plano a cada minuto; leitura marcada como errada nunca é apagada.
+  Antes o log crescia sem limite (8,5 GB em 12 dias).
+- **Keepalive do DeX.** O app declara `com.samsung.android.keepalive.density` e
+  `configChanges` na tela principal. Com isso o processo sobrevive à entrada e
+  à saída do modo desktop (antes o sistema matava com
+  `proc_dex_display_disabled`). Validado no S10e: mesmo processo antes e depois
+  de desligar/ligar o DeX.
+- **Vigia sempre armado.** O alarme de 10 min agora é marcado mesmo quando ainda
+  não houve nenhuma leitura; antes, sem leitura, ele nunca era marcado e o app
+  não acordava depois de morto.
+- **Religamento automático.** Quando o serviço cai, o vigia acorda em 30 s e
+  tenta religar a acessibilidade por dois caminhos: direto
+  (`WRITE_SECURE_SETTINGS`, concedido uma vez por adb) ou pelo Shizuku. Se o
+  componente foi removido da lista pelo usuário, o app respeita e não religa.
+- **O alarme não é mais cancelado na queda do serviço.** O `onDestroy` só
+  desliga o vigia quando a captura está desligada no app ou quando o componente
+  saiu da lista do sistema.
+- **Acessibilidade desligada pelo sistema.** No DeX, remover um display pode
+  zerar `accessibility_enabled`; o app agora detecta e se recupera sozinho.
+
+Para liberar o caminho direto (opcional, uma vez por aparelho):
+`adb shell pm grant com.pontoverde.app android.permission.WRITE_SECURE_SETTINGS`
+
+## Correções na versão 0.2.5
+
+Depois de 18.670 leituras novas no aparelho (09–12/11), o erro deixou de ser
+"tela sem oferta" e passou a ser **qual número da tela é o valor** e **quanto é
+a distância**. Em 18.629 leituras automáticas, as ofertas classificadas subiram
+de 338 para 344 (7 recuperadas, 1 descartada que já estava errada), o valor
+mudou em 35 e a distância em 44.
+
+- **Valor conferido com a tarifa por km.** O app mostra "Est. de R$1,88/km"
+  (Uber) ou "R$2,74/km" (99). O valor da oferta é ≈ tarifa × km total, então o
+  parser escolhe o número da tela que fecha com essa conta. Isso resolve o
+  **ganho do dia** no topo (R$ 151,26 lido como oferta), a **tarifa base**
+  ("R$1,00 Tarifa base dinâmica") e os bônus ("R$2,76 por embarque", "R$2,00 a
+  mais por corrida"), que já foram usados como valor. Com a tarifa visível, o
+  valor passou a bater em 292 de 292 leituras (antes, 226 de 287).
+- **Dígito perdido na distância.** "4 min•l8 km" é 1,8 km e "23 minutosl1.0 km"
+  é 11,0 km. A regra é física: acima de 120 km/h num número sem vírgula, o
+  decimal caiu; acima de 200 km/h em qualquer número, também.
+- **"5.4 m" que era 5,4 km.** Quando o OCR troca "km" por "m" no desembarque, a
+  distância em metros daria 20 m/h — aí o número volta a ser km.
+- **Minuto com dígito grudado.** "86min•1.5 km" é 6 min (86 min daria 1 km/h).
+- **Corretor IA só com ao menos um par.** Tela de mapa, histórico e
+  "Oportunidades" não têm duração+distância e não vão mais para a rede — uma
+  delas voltou da IA como oferta de R$ 17,85. Oferta com uma linha só (o OCR
+  perdeu a outra) continua indo para a IA.
+- **Desembarque abaixo de 100 m não classifica**, e o resultado da IA passa
+  pela mesma sanidade (km mínimo e velocidade máxima).
 
 ## Correções na versão 0.2.4
 
@@ -102,10 +216,10 @@ verdade, 5 falsos positivos e 662 telas de mapa enviadas à IA sem necessidade.
 - Sai no X cinza à direita; não liga sozinha com o app.
 
 ## Testes
-62 testes de unidade na JVM (bordas do avaliador, alertas, parser, custos, meta do dia, vigia, resposta da IA e ofertas reais).
+66 testes de unidade na JVM (bordas do avaliador, alertas, parser, custos, meta do dia e ofertas reais).
 
 ## Privacidade
-Com o corretor IA desligado — o padrão — nenhuma requisição é feita: o serviço nem tenta abrir conexão sem uma API key configurada. A imagem capturada é reciclada após o reconhecimento; o texto só é guardado se você ligar "Guardar texto lido", e o log de treino só grava se você ligar "Registrar cada leitura". A chave da NVIDIA fica nas preferências do app, em texto simples — use uma chave só para teste e revogue depois.
+O app não pede permissão de internet: não há corretor IA, nada é enviado para fora do aparelho e nenhuma chave de API é guardada. A imagem capturada é reciclada após o reconhecimento; o texto só é guardado se você ligar "Guardar texto lido", e o log de treino só grava se você ligar "Registrar cada leitura".
 
 ## Desenvolvimento
 Kotlin + Jetpack Compose nativo, sem dependências de runtime além do ML Kit. Build com Gradle 9.6 + AGP 9.4, `compileSdk 37`, `targetSdk 36`, `minSdk 30`.

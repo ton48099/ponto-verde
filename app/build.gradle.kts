@@ -11,9 +11,8 @@ android {
         applicationId = "com.pontoverde.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.2.4"
-        
+        versionCode = 10
+        versionName = "0.2.8"
     }
 
     buildFeatures {
@@ -22,8 +21,18 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Build de teste: mantém o log de treino e as opções de diagnóstico.
+            buildConfigField("boolean", "MODO_PRESENTE", "false")
+        }
         release {
             isMinifyEnabled = false
+            // Assinado com a mesma chave do debug para atualizar por cima das
+            // versões já instaladas. Serve para sideload; não é chave de loja.
+            signingConfig = signingConfigs.getByName("debug")
+            // Build de distribuição: sem log de treino e com print das ofertas
+            // ligado por padrão. O debug continua com todas as ferramentas.
+            buildConfigField("boolean", "MODO_PRESENTE", "true")
         }
     }
 
